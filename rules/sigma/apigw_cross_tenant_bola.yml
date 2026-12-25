@@ -1,0 +1,26 @@
+title: Cross-Tenant Object Access Denied at Gateway
+id: 7a2d4e11-8c3f-4b62-a1d9-5e6f7a8b9c02
+status: experimental
+description: >
+  The authorization layer recorded that the requested object's tenant differs from
+  the caller's tenant, and the request was denied with 403 or 404.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    tenant_mismatch: true
+    status:
+      - 403
+      - 404
+  condition: selection
+falsepositives:
+  - Stale client caches after a tenant or workspace switch
+  - Shared links opened after access was removed
+level: high
+tags:
+  - attack.discovery

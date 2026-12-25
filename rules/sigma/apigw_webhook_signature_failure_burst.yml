@@ -1,0 +1,31 @@
+title: Burst of Webhook Signature Verification Failures
+id: 9e2b4cbb-a0d3-450c-8b71-5c6d7e8f9a12
+status: experimental
+description: >
+  A webhook receiver rejects five or more callbacks from one source within 5 minutes
+  because signature verification failed.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xaa-unsafe-consumption-of-apis/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: webhook
+detection:
+  selection:
+    webhook: true
+    webhook_sig_valid: false
+  condition: selection
+replay:
+  mode: aggregate
+  window_seconds: 300
+  group_by:
+    - client_ip
+  metric: count
+  threshold: 5
+falsepositives:
+  - Secret rotation where the sender still uses the old secret
+  - Middleware modifying the body before verification
+level: high
+tags:
+  - attack.initial_access

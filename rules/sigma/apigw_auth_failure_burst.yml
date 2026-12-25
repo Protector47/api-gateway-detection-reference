@@ -1,0 +1,34 @@
+title: Authentication Failure Burst from One Source
+id: 1c4f6a33-2e5b-4d84-83f9-7a8b9c0d1e04
+status: experimental
+description: >
+  One client IP produces many authentication failures within 2 minutes, consistent
+  with credential stuffing or API key guessing against gateway protected endpoints.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection_result:
+    auth_result: failure
+  selection_status:
+    status: 401
+  filter_health_checks:
+    user_agent|startswith: HealthCheck/
+  condition: 1 of selection_* and not filter_health_checks
+replay:
+  mode: aggregate
+  window_seconds: 120
+  group_by:
+    - client_ip
+  metric: count
+  threshold: 8
+falsepositives:
+  - Integrations retrying with an expired secret
+  - Clients retrying after a forced password reset
+level: high
+tags:
+  - attack.credential_access

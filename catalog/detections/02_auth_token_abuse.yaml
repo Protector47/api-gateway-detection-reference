@@ -1,0 +1,162 @@
+domain: auth_token_abuse
+detections:
+  - id: APIGW-006
+    title: Revoked or disabled token presented to the gateway
+    domain: auth_token_abuse
+    severity: high
+    owasp_api: API2:2023 Broken Authentication
+    tactic: Credential Access
+    telemetry_sources:
+      - envoy_access
+      - kong_http_log
+      - aws_apigw_access
+      - mesh_access
+    signal: >
+      A request carries a token or API key that the gateway or authorizer marked as
+      revoked, disabled, or logged out. Continued use after revocation suggests a
+      copied credential or a client that ignored logout.
+    false_positives:
+      - Clients with cached tokens that retry briefly after logout.
+      - Clock skew between the revocation service and the gateway cache.
+      - Token revocation propagation delay across regions.
+    tuning: >
+      Log token_state from the authorizer result (active, revoked, expired, disabled).
+      Suppress single retries within 60 seconds of logout for the same client, and
+      alert when reuse continues or comes from a different IP or ASN.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_revoked_token_reuse.yml fires on
+      records with token_state revoked or disabled.
+    triage_steps:
+      - Identify the token ID, subject, and when it was revoked.
+      - Compare source IP, ASN, and user agent with the subject's normal sessions.
+      - Check whether any request with the revoked token returned 200.
+      - Revoke related refresh tokens and sessions if reuse is confirmed.
+    sigma_rule: apigw_revoked_token_reuse.yml
+
+  - id: APIGW-007
+    title: Authentication failure burst from one source
+    domain: auth_token_abuse
+    severity: high
+    owasp_api: API2:2023 Broken Authentication
+    tactic: Credential Access
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - aws_apigw_access
+      - kong_http_log
+      - cloudflare_http
+    signal: >
+      One client IP, or a small set of IPs, produces many 401 responses or authorizer
+      failures in a short window, often across many accounts or keys. This matches
+      credential stuffing and API key guessing against login and token endpoints.
+    false_positives:
+      - Misconfigured integrations retrying with an expired secret.
+      - Mobile clients after a forced password reset.
+      - Health checks pointed at an authenticated route.
+    tuning: >
+      Count auth failures per client IP in 2 minute windows. Also track distinct
+      accounts or key IDs per source. Exclude known integration IPs after confirming
+      the failure cause with the owner.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_auth_failure_burst.yml fires for
+      client IP 198.51.100.77.
+    triage_steps:
+      - Count failures and distinct targeted accounts for the source.
+      - Check whether any attempt from the source succeeded after the failures.
+      - Review ASN, user agent distribution, and request rate.
+      - Check edge rate limiting and WAF actions for the source.
+      - If a success followed failures, treat the account as potentially compromised.
+    sigma_rule: apigw_auth_failure_burst.yml
+
+  - id: APIGW-008
+    title: Same token used from multiple networks in a short window
+    domain: auth_token_abuse
+    severity: high
+    owasp_api: API2:2023 Broken Authentication
+    tactic: Credential Access
+    telemetry_sources:
+      - cloudflare_http
+      - aws_apigw_access
+      - kong_http_log
+      - envoy_access
+    signal: >
+      One token ID (jti or key fingerprint) appears from several distinct ASNs within
+      minutes. A token copied and replayed from another network usually shows this
+      pattern, especially when the user agents also differ.
+    false_positives:
+      - Users switching between mobile carrier and Wi-Fi networks.
+      - Corporate proxies or VPN egress pools spread across ASNs.
+      - Privacy relay services that rotate egress networks.
+    tuning: >
+      Count distinct ASNs per token ID in 10 minute windows. Require at least three
+      ASNs, or two ASNs combined with a user agent change. Exclude relay networks and
+      known corporate egress ASNs.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_token_asn_jump.yml fires for
+      token tok-replay-08.
+    triage_steps:
+      - List ASNs, IPs, countries, and user agents for the token.
+      - Check session history at the identity provider for the subject.
+      - Look for sensitive operations performed from the new networks.
+      - Revoke the token and require reauthentication if replay is likely.
+    sigma_rule: apigw_token_asn_jump.yml
+
+  - id: APIGW-009
+    title: API key observed from many source IPs
+    domain: auth_token_abuse
+    severity: medium
+    owasp_api: API2:2023 Broken Authentication
+    tactic: Credential Access
+    telemetry_sources:
+      - kong_http_log
+      - aws_apigw_access
+      - cloudflare_http
+      - nginx_access
+    signal: >
+      One API key ID is used from many distinct client IPs in a short window. Server
+      side keys normally come from a small, stable set of addresses. Wide spread can
+      mean the key was leaked into client code or shared publicly.
+    false_positives:
+      - Keys used by mobile or browser clients, which are distributed by design.
+      - Serverless callers with large egress IP pools.
+      - Partner integrations behind rotating proxies.
+    tuning: >
+      Classify keys as server side or client side at issuance. Apply the distinct IP
+      threshold only to server side keys, and baseline each key's normal IP count.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_api_key_multi_ip.yml fires for
+      API key key-leaked-09.
+    triage_steps:
+      - List source IPs, ASNs, and user agents for the key.
+      - Check the key type and its registered owner.
+      - Review routes and data volume accessed with the key.
+      - Rotate the key if the spread is not explained by its client type.
+    sigma_rule: apigw_api_key_multi_ip.yml
+
+  - id: APIGW-010
+    title: API key used after rotation or disablement
+    domain: auth_token_abuse
+    severity: medium
+    owasp_api: API2:2023 Broken Authentication
+    tactic: Persistence
+    telemetry_sources:
+      - kong_http_log
+      - aws_apigw_access
+      - envoy_access
+    signal: >
+      Requests continue to present an API key that was rotated, disabled, or deleted.
+      A holder of the old key keeps trying after the owner moved to the replacement.
+    false_positives:
+      - Deployments that were not updated with the new key.
+      - Scheduled jobs using secrets cached at start.
+    tuning: >
+      Log the key ID and its state at authorization time. Allow a grace period equal
+      to the documented rotation overlap, then alert on further use.
+    verification: >
+      Search gateway logs for key IDs marked rotated or disabled and compare request
+      times with the rotation timestamp.
+    triage_steps:
+      - Find the rotation or disablement time for the key.
+      - Identify sources still presenting the old key.
+      - Determine whether the source is a known deployment that missed the update.
+      - If the source is unknown, review what the old key accessed before rotation.

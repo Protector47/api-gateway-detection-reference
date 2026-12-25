@@ -1,0 +1,25 @@
+title: Signed Webhook Callback with Timestamp Outside Tolerance
+id: a03c5dcc-b1e4-461d-9c82-6d7e8f9a0b13
+status: experimental
+description: >
+  A webhook callback has a valid signature but its signed timestamp is at least 600
+  seconds away from receiver time, which matches replay of a captured callback.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xaa-unsafe-consumption-of-apis/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: webhook
+detection:
+  selection:
+    webhook: true
+    webhook_sig_valid: true
+    webhook_timestamp_skew_s|gte: 600
+  condition: selection
+falsepositives:
+  - Late provider retries that keep the original timestamp
+  - Receiver clock skew
+level: medium
+tags:
+  - attack.defense_evasion

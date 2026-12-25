@@ -1,0 +1,33 @@
+title: Rate Limit Identity Header Rotation from One Source
+id: 4f7c9d66-5b8e-40b7-b62c-0d1e2f3a4b07
+status: experimental
+description: >
+  One client IP sends requests with many distinct values of the header used as the
+  rate limit key, which gives the source a fresh bucket for each value.
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    rate_limit_key_source: client_header
+  filter_trusted_egress:
+    source_class:
+      - trusted_nat
+      - trusted_proxy
+  condition: selection and not filter_trusted_egress
+replay:
+  mode: aggregate
+  window_seconds: 300
+  group_by:
+    - client_ip
+  metric: distinct
+  field: client_identity_header
+  threshold: 8
+falsepositives:
+  - Shared NAT egress with many legitimate users
+  - Approved load testing
+level: high
+tags:
+  - attack.defense_evasion

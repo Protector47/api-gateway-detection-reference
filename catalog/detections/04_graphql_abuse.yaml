@@ -1,0 +1,150 @@
+domain: graphql_abuse
+detections:
+  - id: APIGW-016
+    title: GraphQL query depth above policy
+    domain: graphql_abuse
+    severity: high
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Impact
+    telemetry_sources:
+      - cloudflare_graphql
+      - envoy_access
+      - kong_http_log
+      - nginx_access
+    signal: >
+      A GraphQL operation has a selection depth above the configured maximum. Deep
+      nesting through related objects multiplies resolver work and upstream calls.
+    false_positives:
+      - Internal tools or admin clients with legitimately nested views.
+      - Schema changes that add nested relations used by existing clients.
+    tuning: >
+      Record query depth from the GraphQL gateway or a logging plugin. Set the
+      threshold to the enforced maximum depth, and allowlist known operations by
+      operation name or query hash for internal clients.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_graphql_excessive_depth.yml
+      fires on records with graphql_depth at or above 12.
+    triage_steps:
+      - Identify the operation name or query hash and the actor.
+      - Check response size, latency, and upstream call count.
+      - Compare with the depth distribution for that operation.
+      - Enforce depth limits at the gateway if not already configured.
+    sigma_rule: apigw_graphql_excessive_depth.yml
+
+  - id: APIGW-017
+    title: GraphQL alias amplification
+    domain: graphql_abuse
+    severity: high
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Impact
+    telemetry_sources:
+      - cloudflare_graphql
+      - envoy_access
+      - kong_http_log
+    signal: >
+      A single GraphQL operation repeats the same field many times under different
+      aliases. Each alias runs the resolver again, which multiplies work and can
+      bypass request-count rate limits.
+    false_positives:
+      - Clients that alias a field a few times to fetch several IDs in one request.
+      - Code-generated queries that alias fields for naming reasons.
+    tuning: >
+      Record alias count per operation. Set the threshold well above normal client
+      usage, and combine with resolver cost if the gateway reports it.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_graphql_alias_amplification.yml
+      fires on records with graphql_alias_count at or above 20.
+    triage_steps:
+      - Identify the aliased field and the number of aliases.
+      - Check whether the aliased field performs authentication or expensive lookups.
+      - Review latency and error rates for the upstream during the requests.
+      - Add alias or cost limits at the GraphQL layer.
+    sigma_rule: apigw_graphql_alias_amplification.yml
+
+  - id: APIGW-018
+    title: GraphQL batch size above policy
+    domain: graphql_abuse
+    severity: medium
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Defense Evasion
+    telemetry_sources:
+      - cloudflare_graphql
+      - envoy_access
+      - kong_http_log
+      - nginx_access
+    signal: >
+      A single HTTP request carries an array of many GraphQL operations. Batching
+      lets a client send many operations while counting as one request against
+      request-based limits.
+    false_positives:
+      - Mobile clients that batch a handful of queries on startup.
+      - Server side rendering that batches queries for one page.
+    tuning: >
+      Record the number of operations in batched requests. Alert above the allowed
+      batch size, and count operations rather than HTTP requests in rate limits.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_graphql_batch_abuse.yml fires on
+      records with graphql_batch_size at or above 10.
+    triage_steps:
+      - Identify the actor and the operations in the batch.
+      - Check whether the batched operations target login, lookup, or other sensitive fields.
+      - Compare batch sizes with the client baseline.
+      - Limit batch size or disable batching if not required.
+    sigma_rule: apigw_graphql_batch_abuse.yml
+
+  - id: APIGW-019
+    title: Spike in GraphQL introspection queries
+    domain: graphql_abuse
+    severity: low
+    owasp_api: API9:2023 Improper Inventory Management
+    tactic: Reconnaissance
+    telemetry_sources:
+      - cloudflare_graphql
+      - envoy_access
+      - kong_http_log
+    signal: >
+      Introspection operations increase sharply from one actor or source, or appear
+      in production where introspection is expected only from developer tooling.
+    false_positives:
+      - GraphQL IDEs and schema documentation tools used by developers.
+      - Client code generation during deployments.
+    tuning: >
+      Tag operations as introspection at the gateway. Allowlist developer identities
+      and known tooling user agents. Alert on introspection from anonymous or
+      customer identities in production.
+    verification: >
+      Count operations tagged graphql_operation introspection per actor per hour and
+      compare with the environment baseline.
+    triage_steps:
+      - Identify the actor, source, and user agent.
+      - Check whether introspection is intended to be enabled in this environment.
+      - Review subsequent operations from the same actor for unusual field access.
+      - Disable introspection in production if it is not required.
+
+  - id: APIGW-020
+    title: Burst of sensitive GraphQL mutations from one actor
+    domain: graphql_abuse
+    severity: medium
+    owasp_api: API6:2023 Unrestricted Access to Sensitive Business Flows
+    tactic: Impact
+    telemetry_sources:
+      - cloudflare_graphql
+      - envoy_access
+      - mesh_access
+    signal: >
+      One actor issues many mutations that change sensitive state, such as payment,
+      account, or permission mutations, in a short window.
+    false_positives:
+      - Bulk administration through approved tools.
+      - Retry storms after upstream errors.
+    tuning: >
+      Tag mutations by sensitivity. Count sensitive mutations per actor in 5 minute
+      windows and exclude approved admin roles.
+    verification: >
+      Count mutation operations per actor and operation name over 5 minute windows
+      and compare with role-based baselines.
+    triage_steps:
+      - List the mutation names and affected objects.
+      - Check the actor's role and normal mutation volume.
+      - Look for related authentication anomalies for the same actor.
+      - Coordinate with the API owner if state changes were unauthorized.

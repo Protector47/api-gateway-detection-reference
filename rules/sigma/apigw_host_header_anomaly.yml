@@ -1,0 +1,23 @@
+title: Host Header Not Matching Configured Gateway Hosts
+id: b14d6edd-c2f5-472e-8d93-7e8f9a0b1c14
+status: experimental
+description: >
+  A request arrived with a Host header or authority that is not a configured gateway
+  hostname, excluding health checks.
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    host_allowed: false
+  filter_health_checks:
+    route_class: health
+  condition: selection and not filter_health_checks
+falsepositives:
+  - Newly added domains missing from the expected host list
+  - Internal monitoring using IP addresses
+level: medium
+tags:
+  - attack.reconnaissance

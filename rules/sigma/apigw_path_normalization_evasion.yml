@@ -1,0 +1,22 @@
+title: Path Normalization Difference on Restricted Route
+id: 5a8d0e77-6c9f-41c8-873d-1e2f3a4b5c08
+status: experimental
+description: >
+  The raw request path differs from the normalized path, and the normalized path
+  maps to a restricted route. Raw path matching rules may not have applied.
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    path_normalization_changed: true
+    route_class: restricted
+  condition: selection
+falsepositives:
+  - SDKs that join base URLs and paths with an extra slash
+  - Clients sending trailing slashes
+level: high
+tags:
+  - attack.defense_evasion

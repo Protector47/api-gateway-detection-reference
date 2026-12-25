@@ -1,0 +1,31 @@
+title: Upstream Timeout Burst Behind API Gateway
+id: c25e7fee-d306-483f-9ea4-8f9a0b1c2d15
+status: experimental
+description: >
+  One upstream produces eight or more gateway timeout responses within 3 minutes.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection_status:
+    status: 504
+  selection_flag:
+    upstream_timeout: true
+  condition: 1 of selection_*
+replay:
+  mode: aggregate
+  window_seconds: 180
+  group_by:
+    - upstream_host
+  metric: count
+  threshold: 8
+falsepositives:
+  - Upstream deployments and restarts
+  - Dependency outages
+level: medium
+tags:
+  - attack.impact

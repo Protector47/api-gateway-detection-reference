@@ -1,0 +1,154 @@
+domain: webhook_abuse
+detections:
+  - id: APIGW-021
+    title: Burst of webhook signature verification failures
+    domain: webhook_abuse
+    severity: high
+    owasp_api: API10:2023 Unsafe Consumption of APIs
+    tactic: Initial Access
+    telemetry_sources:
+      - webhook_receiver
+      - nginx_access
+      - kong_http_log
+      - cloudflare_http
+    signal: >
+      A webhook receiver rejects several callbacks from one source because the
+      signature is missing or invalid. Repeated failures indicate forged callbacks or
+      a sender whose secret no longer matches.
+    false_positives:
+      - Secret rotation where the sender still signs with the old secret.
+      - Proxy or middleware that modifies the request body before verification.
+      - Provider retries after a parsing change.
+    tuning: >
+      Log the verification result for each callback. Count failures per source IP or
+      provider in 5 minute windows. A single failure is usually configuration drift;
+      alert on bursts or on failures from sources outside the provider ranges.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_webhook_signature_failure_burst.yml
+      fires for client IP 192.0.2.201.
+    triage_steps:
+      - Identify the source IP, provider, and webhook route.
+      - Check whether a secret rotation happened recently.
+      - Confirm the raw body is passed unchanged to verification.
+      - Check whether any callback from the source was accepted.
+      - If the source is not a known provider, block it at the edge and review processed events.
+    sigma_rule: apigw_webhook_signature_failure_burst.yml
+
+  - id: APIGW-022
+    title: Webhook callback with timestamp outside tolerance
+    domain: webhook_abuse
+    severity: medium
+    owasp_api: API10:2023 Unsafe Consumption of APIs
+    tactic: Defense Evasion
+    telemetry_sources:
+      - webhook_receiver
+      - kong_http_log
+      - envoy_access
+    signal: >
+      A callback has a valid signature but its signed timestamp is far outside the
+      accepted tolerance. This matches replay of a previously captured callback.
+    false_positives:
+      - Provider retries delivered long after the original event with the original timestamp.
+      - Clock skew on the receiver.
+      - Queued callbacks replayed manually by an operator.
+    tuning: >
+      Log the absolute skew between the signed timestamp and receiver time. Set the
+      tolerance to the provider recommendation, usually 5 minutes. Deduplicate by
+      event ID so legitimate retries are visible as duplicates rather than replays.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_webhook_timestamp_replay.yml
+      fires on records with a valid signature and webhook_timestamp_skew_s at or
+      above 600.
+    triage_steps:
+      - Check the skew and the event ID of the callback.
+      - Look for an earlier accepted callback with the same event ID or signature.
+      - Check whether the receiver processed the callback again.
+      - Enforce timestamp tolerance and event ID deduplication if missing.
+    sigma_rule: apigw_webhook_timestamp_replay.yml
+
+  - id: APIGW-023
+    title: Webhook callback from a source outside the allowlist
+    domain: webhook_abuse
+    severity: medium
+    owasp_api: API10:2023 Unsafe Consumption of APIs
+    tactic: Initial Access
+    telemetry_sources:
+      - webhook_receiver
+      - cloudflare_http
+      - nginx_access
+      - aws_apigw_access
+    signal: >
+      A callback reaches a webhook route from an IP or ASN that is not in the
+      provider's published ranges or the configured allowlist.
+    false_positives:
+      - Providers adding new egress ranges.
+      - Internal relay services forwarding callbacks.
+    tuning: >
+      Maintain provider source ranges as a managed list and log allowlist results.
+      Alert on misses, and review provider documentation before adding ranges.
+    verification: >
+      Filter webhook route records where webhook_source_allowed is false and group by
+      client IP and ASN.
+    triage_steps:
+      - Identify the source IP, ASN, and route.
+      - Check the signature verification result for the callback.
+      - Compare the source with the provider's current published ranges.
+      - Review whether the callback changed application state.
+
+  - id: APIGW-024
+    title: Duplicate webhook event identifiers processed more than once
+    domain: webhook_abuse
+    severity: low
+    owasp_api: API10:2023 Unsafe Consumption of APIs
+    tactic: Impact
+    telemetry_sources:
+      - webhook_receiver
+      - mesh_access
+    signal: >
+      The same webhook event ID is accepted more than once outside the provider's
+      normal retry window, or from different sources.
+    false_positives:
+      - Normal provider retries after timeouts.
+      - Receiver restarts that lose in-memory deduplication state.
+    tuning: >
+      Log event IDs and processing outcome. Alert when a duplicate is processed as a
+      new event, not when it is received and correctly ignored.
+    verification: >
+      Group accepted callbacks by webhook event ID and count processing outcomes per
+      ID over 24 hours.
+    triage_steps:
+      - Find all callbacks with the duplicated event ID.
+      - Check processing outcomes and downstream state changes.
+      - Check receiver deduplication storage health.
+      - Reverse duplicate state changes if needed.
+
+  - id: APIGW-025
+    title: Outbound callback registration pointing to unexpected destinations
+    domain: webhook_abuse
+    severity: medium
+    owasp_api: API7:2023 Server Side Request Forgery
+    tactic: Collection
+    telemetry_sources:
+      - nginx_access
+      - kong_http_log
+      - aws_apigw_access
+      - mesh_access
+    signal: >
+      Calls to webhook or callback registration endpoints increase for one actor, and
+      registered destinations include hosts that are not part of the customer's known
+      domains. Registration endpoints can be abused to redirect event data or reach
+      internal addresses.
+    false_positives:
+      - Customers moving integrations to a new endpoint provider.
+      - Automated integration setup by partner platforms.
+    tuning: >
+      Log registration route calls and the destination host when the gateway or
+      application records it. Baseline registrations per actor per day.
+    verification: >
+      Count requests to callback registration routes per actor per day and review
+      destination hosts recorded by the application audit log.
+    triage_steps:
+      - Identify the actor and registration requests.
+      - Review registered destination hosts in the application audit log.
+      - Check whether destinations resolve to internal or link-local addresses.
+      - Disable suspicious registrations and notify the account owner.

@@ -1,0 +1,157 @@
+domain: egress_and_routing
+detections:
+  - id: APIGW-026
+    title: Host header not matching configured gateway hosts
+    domain: egress_and_routing
+    severity: medium
+    owasp_api: API8:2023 Security Misconfiguration
+    tactic: Reconnaissance
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - kong_http_log
+      - cloudflare_http
+    signal: >
+      Requests arrive with a Host header or authority that is not one of the
+      gateway's configured hostnames, often an IP address or an internal name. This
+      can indicate direct origin access, virtual host probing, or routing confusion.
+    false_positives:
+      - Health checks that use the instance IP as the host.
+      - Newly added domains not yet in the expected host list.
+      - Internal monitoring.
+    tuning: >
+      Log the host or authority and a host_allowed flag from the gateway. Exclude
+      health check sources and paths. Keep the expected host list in sync with
+      gateway configuration.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_host_header_anomaly.yml fires on
+      records with host_allowed false.
+    triage_steps:
+      - List the unexpected host values and source IPs.
+      - Check whether the requests reached the origin without passing the edge.
+      - Review response status and upstream selected for these requests.
+      - Configure a default server or route that rejects unknown hosts.
+    sigma_rule: apigw_host_header_anomaly.yml
+
+  - id: APIGW-027
+    title: External requests for internal-only paths
+    domain: egress_and_routing
+    severity: high
+    owasp_api: API9:2023 Improper Inventory Management
+    tactic: Reconnaissance
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - kong_http_log
+      - cloudflare_http
+      - mesh_access
+    signal: >
+      Requests from external clients target paths meant for internal use, such as
+      metrics, debug, admin, or service status routes. Even 403 and 404 responses
+      show that internal routes are being mapped from outside.
+    false_positives:
+      - Vulnerability scanners operated by the security team.
+      - Misconfigured internal tools exposed through a public hostname.
+    tuning: >
+      Maintain a list of internal route prefixes and mark route_exposure in logs.
+      Exclude approved scanner sources. Alert on any external request to these
+      routes, and raise severity when the response is 200.
+    verification: >
+      Filter records where route_exposure is internal and the client is external,
+      then group by path and source IP.
+    triage_steps:
+      - Identify the internal paths requested and response codes.
+      - Check whether any request returned 200.
+      - Confirm whether the source is an approved scanner.
+      - Remove or restrict the route at the gateway if it is reachable externally.
+
+  - id: APIGW-028
+    title: Upstream timeout burst behind the gateway
+    domain: egress_and_routing
+    severity: medium
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Impact
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - aws_apigw_access
+      - kong_http_log
+      - mesh_access
+    signal: >
+      One upstream returns a burst of 504 responses or timeout flags. This can be a
+      failing dependency, or expensive requests that exhaust upstream capacity.
+    false_positives:
+      - Upstream deployments and restarts.
+      - Dependency outages unrelated to client behavior.
+      - Timeout values set too low for known slow routes.
+    tuning: >
+      Count 504 or timeout responses per upstream in 3 minute windows. Correlate with
+      deployment events and with actors sending high-cost requests during the burst.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_upstream_timeout_burst.yml fires
+      for upstream reports.internal.
+    triage_steps:
+      - Identify the upstream and the time range of the burst.
+      - Check deployment and dependency health events.
+      - Rank actors and routes by request count and latency during the burst.
+      - Check whether the requests show patterns from APIGW-016 to APIGW-018.
+    sigma_rule: apigw_upstream_timeout_burst.yml
+
+  - id: APIGW-029
+    title: Route resolved to an unexpected upstream
+    domain: egress_and_routing
+    severity: high
+    owasp_api: API8:2023 Security Misconfiguration
+    tactic: Defense Evasion
+    telemetry_sources:
+      - envoy_access
+      - mesh_access
+      - kong_http_log
+      - nginx_access
+    signal: >
+      Requests for a route are served by an upstream that is not the configured
+      target for that route. This can follow a bad route change, a conflicting route
+      match, or header-based routing that sends traffic elsewhere.
+    false_positives:
+      - Planned traffic shifting during canary releases.
+      - Failover to a secondary upstream during an outage.
+    tuning: >
+      Log the selected upstream or cluster per request. Maintain a mapping of route
+      to expected upstreams, including canary and failover targets.
+    verification: >
+      Compare upstream_host with the expected upstream list for each route template
+      and list mismatches outside change windows.
+    triage_steps:
+      - Identify the route, selected upstream, and expected upstream.
+      - Check recent gateway and mesh configuration changes.
+      - Check request headers that influence routing.
+      - Roll back unintended route changes and review exposed data.
+
+  - id: APIGW-030
+    title: Burst of upstream connection errors at the gateway
+    domain: egress_and_routing
+    severity: low
+    owasp_api: API8:2023 Security Misconfiguration
+    tactic: Impact
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - kong_http_log
+      - mesh_access
+    signal: >
+      The gateway returns a burst of 502 or 503 responses caused by upstream
+      connection failures, resets, or no healthy upstream hosts.
+    false_positives:
+      - Upstream rolling restarts.
+      - Autoscaling events with slow warm-up.
+    tuning: >
+      Count 502 and 503 responses per upstream in 5 minute windows. Suppress during
+      known deployment windows and alert when the burst persists.
+    verification: >
+      Count 502 and 503 responses per upstream_host over 5 minute windows and compare
+      with deployment timelines.
+    triage_steps:
+      - Identify the upstream and error response flags.
+      - Check upstream health and deployment events.
+      - Check whether client traffic volume changed before the errors.
+      - Confirm recovery and review retry settings that may amplify load.

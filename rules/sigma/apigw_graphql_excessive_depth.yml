@@ -1,0 +1,24 @@
+title: GraphQL Query Depth Above Policy
+id: 6b9e1f88-7da0-42d9-984e-2f3a4b5c6d09
+status: experimental
+description: >
+  A GraphQL operation has a selection depth at or above the configured maximum.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: graphql
+detection:
+  selection:
+    graphql_operation:
+      - query
+      - mutation
+    graphql_depth|gte: 12
+  condition: selection
+falsepositives:
+  - Internal tools with legitimately nested views
+level: high
+tags:
+  - attack.impact

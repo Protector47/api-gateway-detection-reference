@@ -1,0 +1,163 @@
+domain: rate_limit_evasion
+detections:
+  - id: APIGW-011
+    title: Client identity header rotation from one source
+    domain: rate_limit_evasion
+    severity: high
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Defense Evasion
+    telemetry_sources:
+      - nginx_access
+      - kong_http_log
+      - cloudflare_http
+      - envoy_access
+    signal: >
+      One client IP sends requests with many distinct values of a header that the
+      rate limiter uses as its key, such as a client ID, device ID, or API key header.
+      Each new value gets a fresh bucket, so the source exceeds the intended limit.
+    false_positives:
+      - Shared NAT egress where many legitimate users send different client IDs.
+      - Corporate proxies and mobile carrier gateways.
+      - Load testing from an approved source.
+    tuning: >
+      Count distinct rate limit key values per client IP in 5 minute windows. Raise
+      the threshold for known NAT and proxy ranges. Increase priority when the source
+      also received 429 responses before rotating.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_rate_limit_identity_rotation.yml
+      fires for client IP 203.0.113.45.
+    triage_steps:
+      - List the distinct identity header values from the source.
+      - Check whether the values map to real accounts or keys.
+      - Compare total request volume from the IP with the configured limit.
+      - Review 429 counts before and during the rotation.
+      - Consider keying limits on authenticated subject plus IP for the affected route.
+    sigma_rule: apigw_rate_limit_identity_rotation.yml
+
+  - id: APIGW-012
+    title: Path normalization difference on a restricted or limited route
+    domain: rate_limit_evasion
+    severity: high
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Defense Evasion
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - kong_http_log
+      - mesh_access
+    signal: >
+      The raw request path differs from the normalized path used for routing, and the
+      normalized path maps to a restricted route or a route with strict limits. Path
+      rules that match on the raw path can be skipped while the upstream still serves
+      the request.
+    false_positives:
+      - Clients that send duplicate slashes or trailing slashes.
+      - SDKs that join base URLs and paths with an extra slash.
+      - Legacy clients using percent-encoded unreserved characters.
+    tuning: >
+      Log both the raw path and the normalized path, or a flag when they differ.
+      Alert only when the normalized route is restricted, rate limited, or matched a
+      different policy than the raw path. Group repeated benign SDK patterns by user
+      agent and fix them with the client owner.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_path_normalization_evasion.yml
+      fires on records where path_normalization_changed is true and route_class is
+      restricted.
+    triage_steps:
+      - Compare raw_path and path_normalized for the request.
+      - Check which route and policy matched the raw path versus the normalized path.
+      - Determine whether the request was allowed or limited differently than intended.
+      - Review other requests from the same actor with normalization differences.
+      - Align gateway match rules to use the normalized path.
+    sigma_rule: apigw_path_normalization_evasion.yml
+
+  - id: APIGW-013
+    title: Successful requests after repeated 429 responses from rotating identities
+    domain: rate_limit_evasion
+    severity: medium
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Defense Evasion
+    telemetry_sources:
+      - cloudflare_http
+      - kong_http_log
+      - aws_apigw_access
+      - nginx_access
+    signal: >
+      A source receives several 429 responses, then continues with 200 responses
+      under a different identity, token, or forwarded address. The change in identity
+      right after throttling suggests deliberate limit avoidance.
+    false_positives:
+      - Clients that refresh tokens after a throttle and retry normally.
+      - Users who switch accounts on a shared device.
+    tuning: >
+      Correlate 429 responses with a change in actor, token, or identity header from
+      the same IP within 5 minutes. Ignore changes that follow a normal login flow.
+    verification: >
+      For each client IP with 429 responses, check whether actor_id or
+      client_identity_header changed within 5 minutes and requests then succeeded.
+    triage_steps:
+      - Build a timeline of 429 and 200 responses for the source IP.
+      - Mark identity changes on the timeline.
+      - Check the routes and volume after the identity change.
+      - Review whether the rate limit key can be controlled by the client.
+
+  - id: APIGW-014
+    title: Quota consumption concentrated on expensive endpoints
+    domain: rate_limit_evasion
+    severity: medium
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Impact
+    telemetry_sources:
+      - aws_apigw_access
+      - kong_http_log
+      - envoy_access
+      - cloudflare_http
+    signal: >
+      One actor or key uses most of its quota on routes with high upstream cost, such
+      as report generation, search, or export. Request counts stay within limits, but
+      upstream latency and compute cost rise sharply.
+    false_positives:
+      - Scheduled reporting jobs.
+      - Month-end or campaign traffic from legitimate customers.
+    tuning: >
+      Weight requests by route cost or upstream latency. Track cost-weighted usage per
+      actor per hour against the actor's baseline and plan quota.
+    verification: >
+      Sum upstream latency or a route cost weight per actor per hour and compare with
+      the actor's 30 day baseline.
+    triage_steps:
+      - Identify the expensive routes used by the actor.
+      - Compare cost-weighted usage with the actor's plan and history.
+      - Check upstream error rates and latency during the period.
+      - Apply route-specific quotas if the usage is not legitimate.
+
+  - id: APIGW-015
+    title: Forwarded client address header variation from untrusted sources
+    domain: rate_limit_evasion
+    severity: medium
+    owasp_api: API4:2023 Unrestricted Resource Consumption
+    tactic: Defense Evasion
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - kong_http_log
+    signal: >
+      Requests from one connecting address carry many different X-Forwarded-For or
+      similar client address values, and the connecting address is not a trusted
+      proxy. If limits or allowlists use the forwarded value, the client can change
+      its apparent identity.
+    false_positives:
+      - Trusted proxies or CDN nodes that append real client addresses.
+      - Newly added proxy tiers not yet in the trusted proxy list.
+    tuning: >
+      Log both the connecting address and the forwarded header. Only evaluate sources
+      outside the trusted proxy list. Count distinct forwarded values per connecting
+      address in 10 minute windows.
+    verification: >
+      Group requests by connecting address, exclude trusted proxies, and count
+      distinct forwarded client address values per window.
+    triage_steps:
+      - Confirm whether the connecting address is a trusted proxy.
+      - Count distinct forwarded values and compare with request volume.
+      - Check whether rate limiting or allowlists depend on the forwarded value.
+      - Configure the gateway to ignore forwarded headers from untrusted sources.

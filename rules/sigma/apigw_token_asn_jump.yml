@@ -1,0 +1,34 @@
+title: Same Token Observed from Multiple Networks
+id: 2d5a7b44-3f6c-4e95-940a-8b9c0d1e2f05
+status: experimental
+description: >
+  One token ID is used from three or more distinct ASNs within 10 minutes, which can
+  indicate a copied token replayed from other networks.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    auth_type:
+      - jwt
+      - oauth
+    auth_result: success
+  condition: selection
+replay:
+  mode: aggregate
+  window_seconds: 600
+  group_by:
+    - token_id
+  metric: distinct
+  field: client_asn
+  threshold: 3
+falsepositives:
+  - Users switching between mobile carrier and Wi-Fi networks
+  - Corporate proxy or privacy relay egress across several ASNs
+level: high
+tags:
+  - attack.credential_access

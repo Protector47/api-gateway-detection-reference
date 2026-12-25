@@ -1,0 +1,36 @@
+title: High Number of Distinct Object IDs Accessed by One Actor
+id: 3f1c2a90-6b4e-4d21-9a57-0c8e1f2b7a01
+status: experimental
+description: >
+  One actor requests many distinct object IDs on object routes within 5 minutes.
+  Supports detection of object ID enumeration and BOLA probing at the API gateway.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    route_class: object
+    method:
+      - GET
+      - HEAD
+  filter_service_accounts:
+    actor_type: service
+  condition: selection and not filter_service_accounts
+replay:
+  mode: aggregate
+  window_seconds: 300
+  group_by:
+    - actor_id
+  metric: distinct
+  field: resource_id
+  threshold: 12
+falsepositives:
+  - Synchronization or prefetch jobs run by user clients
+  - Support consoles paging through records
+level: high
+tags:
+  - attack.discovery

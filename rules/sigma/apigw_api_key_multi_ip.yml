@@ -1,0 +1,32 @@
+title: Server Side API Key Used from Many Source IPs
+id: 3e6b8c55-4a7d-4fa6-a51b-9c0d1e2f3a06
+status: experimental
+description: >
+  One server side API key is used from six or more distinct client IPs within 10
+  minutes, which can indicate a leaked or shared key.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: access
+detection:
+  selection:
+    auth_type: api_key
+    api_key_type: server
+  condition: selection
+replay:
+  mode: aggregate
+  window_seconds: 600
+  group_by:
+    - api_key_id
+  metric: distinct
+  field: client_ip
+  threshold: 6
+falsepositives:
+  - Serverless callers with large egress IP pools
+  - Partner integrations behind rotating proxies
+level: medium
+tags:
+  - attack.credential_access

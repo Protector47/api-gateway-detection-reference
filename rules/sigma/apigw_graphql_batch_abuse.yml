@@ -1,0 +1,22 @@
+title: GraphQL Batch Size Above Policy
+id: 8d1a3baa-9fc2-44fb-ba60-4b5c6d7e8f11
+status: experimental
+description: >
+  A single HTTP request carries ten or more GraphQL operations, which can bypass
+  request-count rate limits.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: graphql
+detection:
+  selection:
+    graphql_batch_size|gte: 10
+  condition: selection
+falsepositives:
+  - Mobile clients batching a handful of queries on startup
+level: medium
+tags:
+  - attack.defense_evasion

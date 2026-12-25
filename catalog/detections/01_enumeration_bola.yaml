@@ -1,0 +1,167 @@
+domain: enumeration_bola
+detections:
+  - id: APIGW-001
+    title: Sequential or high-cardinality object ID access by one actor
+    domain: enumeration_bola
+    severity: high
+    owasp_api: API1:2023 Broken Object Level Authorization
+    tactic: Discovery
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - aws_apigw_access
+      - kong_http_log
+      - cloudflare_http
+    signal: >
+      One authenticated actor (subject, API key, or client IP when anonymous) requests
+      many distinct object IDs on the same resource route within a short window. The
+      IDs are often sequential or closely spaced, and the mix of 200, 403, and 404
+      responses differs from normal browsing.
+    false_positives:
+      - Batch sync jobs or mobile clients that prefetch a user's own records after login.
+      - Admin or support consoles that page through records by ID.
+      - Search result pages that load each hit individually.
+    tuning: >
+      Baseline distinct resource IDs per actor per route over 5 minute windows for at
+      least two weeks. Set the threshold above the 99.5th percentile for that route.
+      Exclude known service accounts used for synchronization, and group by route
+      template so list endpoints do not inflate the count.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_object_id_enumeration.yml fires
+      for actor user-enum-1. Confirm fixtures/benign.jsonl produces no alert for the
+      same rule.
+    triage_steps:
+      - Identify the actor, token or API key, source IPs, and ASNs involved.
+      - Check whether the requested IDs belong to other tenants or users.
+      - Review the ratio of 200 to 403 and 404 responses for the actor.
+      - Compare against the actor's normal access volume and routes.
+      - If cross-owner access is confirmed, revoke the credential and preserve logs.
+    sigma_rule: apigw_object_id_enumeration.yml
+
+  - id: APIGW-002
+    title: Cross-tenant object access denied at the gateway
+    domain: enumeration_bola
+    severity: high
+    owasp_api: API1:2023 Broken Object Level Authorization
+    tactic: Discovery
+    telemetry_sources:
+      - envoy_access
+      - kong_http_log
+      - aws_apigw_access
+      - mesh_access
+    signal: >
+      A request is denied with 403 or 404 where the gateway or authorization plugin
+      recorded that the object's tenant differs from the caller's tenant. Repeated
+      denials from one actor indicate attempts to read objects outside their scope.
+    false_positives:
+      - Stale client caches that request objects after a user switches tenant or workspace.
+      - Shared links opened by a user who lost access.
+      - Tenant migration windows where ownership metadata lags.
+    tuning: >
+      Requires the gateway to log the caller tenant and the resolved object tenant, or
+      a tenant_mismatch flag from the authorization service. Alert on a single event
+      for sensitive routes, and on repeated events for routes with known stale links.
+    verification: >
+      Replay fixtures/alerts.jsonl and confirm apigw_cross_tenant_bola.yml fires on
+      records with tenant_mismatch true and status 403 or 404.
+    triage_steps:
+      - Confirm the tenant_mismatch flag is produced by the authorization layer, not inferred from the path.
+      - List all object IDs and tenants the actor attempted to access.
+      - Check whether any cross-tenant request returned 200, which indicates a BOLA failure.
+      - Review the actor's recent authentication events for token reuse from new locations.
+      - Escalate to the API owner if any cross-tenant request succeeded.
+    sigma_rule: apigw_cross_tenant_bola.yml
+
+  - id: APIGW-003
+    title: Burst of 404 responses on object routes from one actor
+    domain: enumeration_bola
+    severity: medium
+    owasp_api: API1:2023 Broken Object Level Authorization
+    tactic: Discovery
+    telemetry_sources:
+      - nginx_access
+      - envoy_access
+      - cloudflare_http
+      - kong_http_log
+    signal: >
+      One actor receives a high number of 404 responses on routes that take an object
+      ID. Guessing or walking IDs produces misses at a rate normal clients do not.
+    false_positives:
+      - Clients retrying deleted resources referenced by notifications or emails.
+      - Broken client releases that build wrong resource paths.
+      - Crawlers following outdated links.
+    tuning: >
+      Count 404 responses per actor and route template in 5 minute windows. Exclude
+      routes where 404 is a normal outcome, such as optional preference lookups.
+      Correlate with APIGW-001 to raise priority when distinct IDs are also high.
+    verification: >
+      Count 404 responses per actor_id and route over 5 minute windows in exported
+      gateway logs and compare with the actor's 7 day baseline.
+    triage_steps:
+      - Group the 404 paths by route template and check whether IDs are sequential.
+      - Check whether the same actor also received 200 responses on guessed IDs.
+      - Identify the client version from the user agent.
+      - Look for the same pattern from other actors on the same ASN.
+
+  - id: APIGW-004
+    title: Large page size or deep pagination on list endpoints
+    domain: enumeration_bola
+    severity: medium
+    owasp_api: API1:2023 Broken Object Level Authorization
+    tactic: Collection
+    telemetry_sources:
+      - nginx_access
+      - aws_apigw_access
+      - cloudflare_http
+      - kong_http_log
+    signal: >
+      An actor requests list endpoints with page sizes at or above the maximum, or
+      walks many pages in sequence. Response sizes are much larger than the route
+      median. This is often used to collect object IDs before targeted access.
+    false_positives:
+      - Reporting or export features that legitimately page through data.
+      - Data warehouse connectors using service credentials.
+      - Offline sync on first install.
+    tuning: >
+      Log query string parameters for page size and cursor. Track pages per actor per
+      list route per hour, and total response bytes. Allowlist export integrations by
+      API key ID.
+    verification: >
+      Query gateway logs for list routes where the page size parameter equals the
+      maximum and count pages per actor per hour.
+    triage_steps:
+      - Identify the list routes and page parameters used.
+      - Sum response bytes per actor over the session.
+      - Check whether the actor later accessed individual objects from the listed IDs.
+      - Confirm whether the credential belongs to an approved integration.
+
+  - id: APIGW-005
+    title: Object access attempts shortly after ownership or sharing change
+    domain: enumeration_bola
+    severity: medium
+    owasp_api: API1:2023 Broken Object Level Authorization
+    tactic: Discovery
+    telemetry_sources:
+      - envoy_access
+      - mesh_access
+      - aws_apigw_access
+      - idp_audit
+    signal: >
+      An actor that previously had access to an object keeps requesting it after
+      ownership transfer, sharing revocation, or tenant move, and receives 403 or 404.
+      Continued attempts can indicate testing of authorization enforcement.
+    false_positives:
+      - Clients that poll object state and have not refreshed permissions.
+      - Background jobs holding old object references.
+    tuning: >
+      Join gateway denials with application audit events for permission changes on the
+      same object ID. Alert when the same actor is denied three or more times within
+      24 hours after revocation.
+    verification: >
+      Join denied gateway requests with permission change audit events on resource_id
+      and confirm the actor was the previous owner or collaborator.
+    triage_steps:
+      - Find the permission change event and its time.
+      - Count denied requests from the actor after the change.
+      - Check for any 200 response after the change.
+      - Contact the object owner if access continued after revocation.

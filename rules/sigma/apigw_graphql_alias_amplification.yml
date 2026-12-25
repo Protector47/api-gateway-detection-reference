@@ -1,0 +1,22 @@
+title: GraphQL Alias Amplification
+id: 7c0f2a99-8eb1-43ea-a95f-3a4b5c6d7e10
+status: experimental
+description: >
+  A GraphQL operation repeats fields under many aliases, multiplying resolver work
+  within a single request.
+references:
+  - https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/
+author: Protector47
+date: 2026-12-25
+logsource:
+  product: api_gateway
+  service: graphql
+detection:
+  selection:
+    graphql_alias_count|gte: 20
+  condition: selection
+falsepositives:
+  - Clients aliasing a field a few times to fetch several IDs
+level: high
+tags:
+  - attack.impact
